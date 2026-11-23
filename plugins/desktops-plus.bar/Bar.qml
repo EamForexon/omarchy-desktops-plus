@@ -1898,7 +1898,9 @@ Item {
       var key = root.vertical ? "openPanelIndicatorHeight" : "openPanelIndicatorWidth"
       var hint = activeItem && key in activeItem ? activeItem[key] : undefined
       if (hint !== undefined && hint !== null && hint > 0) return Math.round(hint)
-      return Math.max(Style.space(10), Math.round((root.vertical ? slot.height : slot.width) * 0.55))
+      // Without a hint the mark spans what the module paints, as the clock's
+      // label does: the slot less the button's default side margin (8.5).
+      return Math.max(Style.space(10), Math.round((root.vertical ? slot.height : slot.width) - Style.spaceReal(8.5) * 2))
     }
     implicitWidth: activeItem && activeItem.visible ? (root.vertical ? root.barSize : activeItem.implicitWidth) : 0
     implicitHeight: activeItem && activeItem.visible ? activeItem.implicitHeight : 0
