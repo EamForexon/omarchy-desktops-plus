@@ -1,0 +1,210 @@
+#!/bin/bash
+# The bell for when Claude Code needs something from you.
+#   claude-bell ["reason"]  notes this session as waiting (the bar's badge) and, once you have been
+#                           away from mouse and keyboard for 90 s, rings; again after 3 minutes and
+#                           three times after 5. It goes quiet when you move, and starts over if you
+#                           leave again without answering.
+#   claude-bell cancel      you answered: drops the notice and stops everything
+#   claude-bell prune       drops the notices of sessions that no longer exist
+#   claude-bell seen ADDR   you went to window ADDR (hypr/claude-bell.lua): its notices are done
+#   claude-bell on | off    sound on or off (the bell in the panel); off, the badge still shows
+#   claude-bell setup       adds the Claude Code hooks and the Hyprland line, and turns the bell on
+#   claude-bell remove      takes them out again
+# Notices are per session: the key is the PID of the `claude` process this hangs from. What swayidle
+# starts no longer hangs from it, so it gets the key as an argument.
+
+IDLE_SECS=${CLAUDE_BELL_IDLE:-90}
+self=$(realpath "$0")
+plugin=$(dirname "$(dirname "$self")")
+sound="$plugin/sounds/bell.wav"
+triple="$plugin/sounds/bell-triple.wav"
+dir="${XDG_RUNTIME_DIR:-/tmp}/claude-bell"
+# "on" or "off"; it exists once the bell is set up, and the panel shows its switch only then.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/desktops-plus/claude-bell"
+settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+bindings="$HOME/.config/hypr/bindings.lua"
+lua_line='dofile(os.getenv("HOME") .. "/.config/omarchy/plugins/desktops-plus.claude-usage/hypr/claude-bell.lua")'
+mkdir -p "$dir"
+
+# Same language as the widget: its "language" setting, else the locale.
+lang=$(jq -r 'first(.. | objects | select(.id? == "desktops-plus.claude-usage") | .language // empty)' \
+  "$HOME/.config/omarchy/shell.json" 2>/dev/null)
+lang=${lang:-${LC_ALL:-${LC_MESSAGES:-$LANG}}}
+t() { [[ $lang == es* ]] && echo "$2" || echo "$1"; }
+
+# Hooks send JSON on stdin (without one there is nothing to read).
+input=""
+[[ -t 0 ]] || input=$(timeout 1 cat)
+
+claude_pid() {
+  local pid=$PPID
+  while [[ $pid -gt 1 ]]; do
+    [[ $(ps -o comm= -p "$pid") == claude ]] && { echo "$pid"; return; }
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+  done
+  echo none
+}
+
+# The Hyprland window of the terminal that session runs in (a click on the bar goes there).
+window_of() {
+  local pid=$1 clients
+  clients=$(hyprctl clients -j 2>/dev/null) || return
+  while [[ $pid -gt 1 ]]; do
+    jq -er --argjson p "$pid" 'map(select(.pid == $p))[0].address // empty' <<<"$clients" && return
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+  done
+}
+
+# The one list the bar reads.
+publish() {
+  local tmp="$dir/.waiting.json.tmp"
+  shopt -s nullglob
+  local files=("$dir"/[0-9]*.json)
+  if ((${#files[@]})); then jq -s 'sort_by(.since)' "${files[@]}" >"$tmp"; else echo '[]' >"$tmp"; fi
+  mv "$tmp" "$dir/waiting.json"
+}
+
+stop_ring() {
+  [[ -s $dir/$key.ring ]] && kill "$(cat "$dir/$key.ring")" 2>/dev/null
+  rm -f "$dir/$key.ring"
+}
+
+cancel() {
+  stop_ring
+  [[ -s $dir/$key.idle ]] && kill "$(cat "$dir/$key.idle")" 2>/dev/null
+  rm -f "$dir/$key.idle" "$dir/$key.json"
+  publish
+}
+
+reason_from_hook() {
+  jq -r --arg ask "$(t "Asks you a question" "Te hace una pregunta")" \
+    --arg plan "$(t "Wants you to approve a plan" "Quiere que apruebes un plan")" \
+    --arg connector "$(t "A connector asks for confirmation" "Un conector pide una confirmación")" \
+    --arg permission "$(t "Asks for permission to use " "Pide permiso para usar ")" \
+    --arg tool "$(t "a tool" "una herramienta")" --arg other "$(t "Needs something from you" "Necesita tu respuesta")" '
+    def short: if length > 160 then .[:157] + "…" else . end;
+    if .tool_name == "AskUserQuestion" then (.tool_input.questions[0].question // $ask) | short
+    elif .tool_name == "ExitPlanMode" then $plan
+    elif .notification_type == "elicitation_dialog" then $connector
+    elif (.message // "") | test("permission to use") then
+      $permission + ((.message | capture("permission to use (?<t>.+)$").t) // $tool)
+    else (.message // $other) | short end' <<<"$input" 2>/dev/null
+}
+
+# settings.json without our hooks; everything else stays as it is.
+without_hooks='if .hooks then .hooks |= (with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("claude-bell") | not)))
+  | map(select(.hooks | length > 0)))) | with_entries(select(.value | length > 0))) else . end'
+
+# Rewrites settings.json in place (it may be a symlink), with a copy next to it.
+edit_settings() {
+  local new
+  [[ -s $settings ]] || { mkdir -p "$(dirname "$settings")"; echo '{}' >"$settings"; }
+  new=$(jq "$@" "$settings") || { echo "Couldn't read $settings; nothing changed." >&2; exit 1; }
+  cp "$settings" "$settings.claude-bell.bak"
+  printf '%s\n' "$new" >"$settings"
+}
+
+case "$1" in
+  cancel)
+    key=${2:-$(claude_pid)}
+    # The command that just ran is this very bell (maybe through a symlink): not an answer.
+    jq -e --arg name "$(basename "$0")" '.tool_input.command // "" | contains("claude-bell") or contains($name)' \
+      <<<"$input" >/dev/null 2>&1 && exit 0
+    cancel
+    ;;
+  prune)
+    shopt -s nullglob
+    for f in "$dir"/*.json; do
+      [[ $f == */waiting.json ]] && continue
+      key=$(basename "$f" .json)
+      kill -0 "$key" 2>/dev/null || cancel
+    done
+    publish
+    ;;
+  seen)
+    want=${2#0x}
+    shopt -s nullglob
+    for f in "$dir"/[0-9]*.json; do
+      [[ $(jq -r '.window // ""' "$f") == "0x$want" ]] || continue
+      key=$(basename "$f" .json)
+      cancel
+    done
+    ;;
+  _quiet)
+    # You moved: go quiet, but keep waiting for the answer.
+    key=$2
+    stop_ring
+    ;;
+  _ring)
+    # swayidle runs this once you have been away long enough.
+    key=$2
+    [[ $(cat "$state" 2>/dev/null) == off ]] && exit 0
+    echo $$ >"$dir/$key.ring"
+    pw-play "$sound"
+    sleep 180
+    pw-play "$sound"
+    sleep 120
+    pw-play "$triple"
+    rm -f "$dir/$key.ring"
+    ;;
+  on | off)
+    mkdir -p "$(dirname "$state")"
+    echo "$1" >"$state"
+    if [[ $1 == off ]]; then
+      shopt -s nullglob
+      for f in "$dir"/*.ring; do
+        key=$(basename "$f" .ring)
+        stop_ring
+      done
+    fi
+    ;;
+  setup)
+    for cmd in jq swayidle pw-play hyprctl; do
+      command -v "$cmd" >/dev/null || { echo "Missing $cmd." >&2; exit 1; }
+    done
+    run='"$HOME/.config/omarchy/plugins/desktops-plus.claude-usage/bin/claude-bell"'
+    edit_settings --arg run "$run" "$without_hooks"' |
+      def hook($matcher; $args): (if $matcher then {matcher: $matcher} else {} end)
+        + {hooks: [{type: "command", command: ($run + $args), timeout: 10, async: true}]};
+      .hooks.Notification += [hook("permission_prompt|elicitation_dialog"; "")]
+      | .hooks.PreToolUse += [hook("AskUserQuestion|ExitPlanMode"; "")]
+      | .hooks.PostToolUse += [hook("*"; " cancel")]
+      | .hooks.UserPromptSubmit += [hook(null; " cancel")]
+      | .hooks.SessionEnd += [hook(null; " cancel") | del(.hooks[0].async)]'
+    if [[ -f $bindings ]] && ! grep -qF "$lua_line" "$bindings"; then
+      printf '\n-- Omarchy Desktops+: going to a waiting Claude Code session drops its notice.\n%s\n' "$lua_line" >>"$bindings"
+      hyprctl reload >/dev/null
+    fi
+    "$self" on
+    echo "Bell on. New Claude Code sessions use it."
+    ;;
+  remove)
+    [[ -s $settings ]] && grep -q claude-bell "$settings" && edit_settings "$without_hooks"
+    if [[ -f $bindings ]] && grep -qF "$lua_line" "$bindings"; then
+      sed -i '\|desktops-plus.claude-usage/hypr/claude-bell.lua|d; \|^-- Omarchy Desktops+: going to a waiting|d' "$bindings"
+      hyprctl reload >/dev/null
+    fi
+    rm -f "$state"
+    echo "Bell removed."
+    ;;
+  *)
+    key=$(claude_pid)
+    reason=${1:-$(reason_from_hook)}
+    [[ -n $reason ]] || reason=$(t "Needs something from you" "Necesita tu respuesta")
+    cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
+    [[ -n $cwd ]] || cwd=$(readlink "/proc/$key/cwd" 2>/dev/null || pwd)
+    cancel
+    # No window: a Remote Control session. The app already tells you there, and the bar has nowhere to go.
+    window=$(window_of "$key")
+    [[ -n $window ]] || exit 0
+    jq -n --arg key "$key" --arg project "$(basename "$cwd")" --arg cwd "$cwd" --arg reason "$reason" \
+      --arg window "$window" --argjson since "$(date +%s)" \
+      '{key: $key, project: $project, cwd: $cwd, reason: $reason, window: $window, since: $since}' \
+      >"$dir/$key.json"
+    publish
+    setsid swayidle timeout "$IDLE_SECS" "$self _ring $key" resume "$self _quiet $key" \
+      </dev/null >/dev/null 2>&1 &
+    echo $! >"$dir/$key.idle"
+    ;;
+esac
+exit 0

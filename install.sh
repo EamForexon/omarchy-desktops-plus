@@ -46,6 +46,9 @@ restart() {
 }
 
 if [[ "$mode" == uninstall ]]; then
+  # Its hooks live in Claude Code's settings: take them out before the script goes.
+  bell="$plugins_dir/desktops-plus.claude-usage/bin/claude-bell"
+  [[ -x "$bell" ]] && "$bell" remove </dev/null
   for id in "${plugin_ids[@]}"; do
     rm -rf "${plugins_dir:?}/$id"
   done

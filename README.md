@@ -94,7 +94,7 @@ widget, instead of hugging it.
 | `desktops-plus.tray` | Tray icons always shown instead of hidden behind a hover drawer |
 | `desktops-plus.keyboard-layout`, `.system-update` | Text at body size, like the rest of the bar |
 | `desktops-plus.bar-lock` | New: padlock next to the indicators that locks the bar layout |
-| `desktops-plus.claude-usage` | New, opt-in: Claude Code session and weekly limits on the bar; click for the details |
+| `desktops-plus.claude-usage` | New, opt-in: Claude Code session and weekly limits on the bar, and a bell for when it needs you |
 
 The mark under an open panel spans what its widget draws. A widget with uneven padding can say where
 it goes with `openPanelIndicatorX` and `openPanelIndicatorWidth` (`Y` and `Height` on a vertical bar).
@@ -110,11 +110,20 @@ Not in the preset layout: add it to `bar.layout` in `shell.json`. It shows the r
 
 - `refreshMinutes`: how often the limits are refreshed (5 by default, 2 at least). Middle-click refreshes now.
 - `language`: `en` or `es`; your locale's by default.
-- `waitingFile` (optional): a JSON list of the sessions waiting for you, which your own Claude Code hooks
-  write: `[{"project": "my-app", "reason": "Asks for permission", "since": 1766460000, "window": "0x55d0..."}]`
-  (`since` in Unix seconds, `window` the Hyprland address a click focuses). The mascot gets a blinking
-  badge with how many there are. Default: `$XDG_RUNTIME_DIR/claude-waiting.json`.
-- `waitingPrune` (optional): a shell command run every minute while something waits, to forget dead sessions.
+
+**The bell** (optional) tells you when a Claude Code session needs something: a permission, an answer, a
+plan to approve. The mascot gets a blinking badge with how many sessions wait, the panel lists them
+(click one to go to its terminal), and if you are away from mouse and keyboard for 90 seconds it rings;
+again after 3 minutes, and three times after 5. It needs `swayidle` (`omarchy pkg add swayidle`):
+
+```bash
+~/.config/omarchy/plugins/desktops-plus.claude-usage/bin/claude-bell setup    # or remove
+```
+
+`setup` adds its hooks to `~/.claude/settings.json` (yours stay; a copy is left next to it) and a line to
+`~/.config/hypr/bindings.lua`. The bell at the top right of the panel turns the sound on and off; off,
+the badge still shows. Claude Code has no hook for a question asked in plain text: for those, ask it in
+your `~/.claude/CLAUDE.md` to run `claude-bell` (with that path) last when it ends a turn needing you.
 
 Unofficial; not affiliated with Anthropic.
 

@@ -60,14 +60,18 @@ Panel {
 
   function tr(en, es) { return spanish ? es : en }
 
-  // Claude Code sessions waiting for the user, written by a hook script of yours (see the README);
-  // without one the list stays empty and nothing shows.
+  // Claude Code sessions waiting for the user; bin/claude-bell writes them, from Claude Code's hooks.
   property var waiting: []
 
-  readonly property string waitingPath: String(setting("waitingFile", ""))
-    || (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/claude-waiting.json"
-  // Runs every minute while something waits, to forget sessions that no longer exist.
-  readonly property string pruneCommand: String(setting("waitingPrune", ""))
+  readonly property string bellScript: decodeURIComponent(String(Qt.resolvedUrl("bin/claude-bell")).replace(/^file:\/\//, ""))
+  // Its switch shows once `claude-bell setup` has run (the state file exists then).
+  property bool bellReady: false
+  property bool bellOn: false
+
+  function toggleBell() {
+    bellOn = !bellOn
+    Quickshell.execDetached([bellScript, bellOn ? "on" : "off"])
+  }
 
   function waitingSince(item) {
     var ago = span(root.now - item.since * 1000)
@@ -154,7 +158,26 @@ Panel {
     updateProc.running = true
   }
 
-  onOpenedChanged: if (opened && root.now - root.updatedAt > 60000) refresh()
+  onOpenedChanged: {
+    if (!opened) return
+    bellFile.reload()
+    if (root.now - root.updatedAt > 60000) refresh()
+  }
+
+  FileView {
+    id: bellFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/desktops-plus/claude-bell"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var state = String(text() || "").trim()
+      if (state === "") return  // being written
+      root.bellReady = true
+      root.bellOn = state !== "off"
+    }
+    onLoadFailed: root.bellReady = false
+  }
 
   Process {
     id: updateProc
@@ -195,7 +218,7 @@ Panel {
 
   FileView {
     id: waitingFile
-    path: root.waitingPath
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/claude-bell/waiting.json"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -219,7 +242,7 @@ Panel {
     repeat: true
     triggeredOnStart: true
     onTriggered: {
-      if (root.waiting.length > 0 && root.pruneCommand !== "") Quickshell.execDetached(["sh", "-c", root.pruneCommand])
+      if (root.waiting.length > 0) Quickshell.execDetached([root.bellScript, "prune"])
       waitingFile.reload()
     }
   }
@@ -233,6 +256,7 @@ Panel {
     function hide(): void { root.close() }
     function toggle(): void { root.toggle() }
     function refresh(): void { root.refresh() }
+    function toggleBell(): void { root.toggleBell() }
   }
 
   KeyboardPanel {
@@ -257,15 +281,19 @@ Panel {
         spacing: Style.space(14)
 
         Row {
+          id: header
+          width: parent.width
           spacing: Style.space(12)
 
           Clawd {
+            id: mascot
             anchors.verticalCenter: parent.verticalCenter
             pixel: Style.space(3)
           }
 
           Column {
             anchors.verticalCenter: parent.verticalCenter
+            width: header.width - mascot.width - header.spacing - (bell.visible ? bell.width + header.spacing : 0)
             spacing: Style.space(2)
 
             Text {
@@ -283,6 +311,35 @@ Panel {
               color: Qt.darker(root.bar.foreground, 1.4)
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.bodySmall
+            }
+          }
+
+          // The bell's switch: off, sessions still show as waiting but nothing rings.
+          Rectangle {
+            id: bell
+            visible: root.bellReady
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(30)
+            height: width
+            radius: Style.space(6)
+            color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, bellMouse.containsMouse ? 0.14 : 0)
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: root.bellOn ? "󰂚" : "󰂛"
+              color: root.bar.foreground
+              opacity: root.bellOn ? 1 : 0.4
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.space(18)
+            }
+
+            MouseArea {
+              id: bellMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.toggleBell()
             }
           }
         }
