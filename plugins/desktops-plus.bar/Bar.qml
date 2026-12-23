@@ -609,7 +609,7 @@ Item {
     centerAnchor = Util.canonicalWidgetId(config.centerAnchor || "")
     primaryMonitor = String(config.primaryMonitor || "")
     secondaryLayout = Util.isPlainObject(config.secondaryLayout) ? config.secondaryLayout : null
-    layoutLocked = config.locked === true
+    layoutLocked = config.locked !== false
 
     // layoutEntries feeds plain JS arrays to the module Repeaters, and QML
     // cannot diff those: reassigning layoutConfig rebuilds every widget on
@@ -926,6 +926,8 @@ Item {
 
   function setLayoutLocked(locked) {
     if (!root.shell || typeof root.shell.mutateShellConfig !== "function") return
+    // Apply right away; the config round trip back into barConfig can lag or not arrive.
+    root.layoutLocked = locked === true
     root.shell.mutateShellConfig(function(config) {
       if (!Util.isPlainObject(config.bar)) config.bar = {}
       config.bar.locked = locked === true
@@ -1131,6 +1133,23 @@ Item {
           root.transparent = true
         }
         root.restoreForegroundAnimation()
+      }
+    }
+  }
+
+  // `bar.locked` straight from shell.json, so a toggle from anywhere (the bar-lock
+  // widget, the IPC handler, a hand edit) takes effect without a shell restart.
+  FileView {
+    path: root.home + "/.config/omarchy/shell.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      try {
+        var config = JSON.parse(String(text() || "{}"))
+        root.layoutLocked = !(config.bar && config.bar.locked === false)
+      } catch (e) {
+        // Half-written file; the next change event brings the full one.
       }
     }
   }
