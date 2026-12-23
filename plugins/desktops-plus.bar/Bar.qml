@@ -1921,6 +1921,13 @@ Item {
       // label does: the slot less the button's default side margin (8.5).
       return Math.max(Style.space(10), Math.round((root.vertical ? slot.height : slot.width) - Style.spaceReal(8.5) * 2))
     }
+    // Where the mark starts along the bar, for modules whose padding is not
+    // the same on both sides; -1 centres it in the slot.
+    readonly property real panelIndicatorStart: {
+      var key = root.vertical ? "openPanelIndicatorY" : "openPanelIndicatorX"
+      var hint = activeItem && key in activeItem ? activeItem[key] : undefined
+      return hint !== undefined && hint !== null && hint >= 0 ? Math.floor(hint) : -1
+    }
     implicitWidth: activeItem && activeItem.visible ? (root.vertical ? root.barSize : activeItem.implicitWidth) : 0
     implicitHeight: activeItem && activeItem.visible ? activeItem.implicitHeight : 0
     width: implicitWidth
@@ -1999,9 +2006,9 @@ Item {
       // Snap toward the start of the slot, matching native glyph rendering.
       x: root.vertical
         ? (root.position === "left" ? parent.width - width - inset : inset)
-        : Math.floor((parent.width - width) / 2)
+        : slot.panelIndicatorStart >= 0 ? slot.panelIndicatorStart : Math.floor((parent.width - width) / 2)
       y: root.vertical
-        ? Math.floor((parent.height - height) / 2)
+        ? (slot.panelIndicatorStart >= 0 ? slot.panelIndicatorStart : Math.floor((parent.height - height) / 2))
         : (root.position === "top" ? parent.height - height - inset : inset)
       z: 50
 

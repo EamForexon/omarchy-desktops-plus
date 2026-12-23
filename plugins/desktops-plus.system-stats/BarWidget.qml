@@ -53,6 +53,10 @@ BarWidget {
     return (rounded < 10 ? "0" : "") + rounded + "%"
   }
 
+  // The open-panel mark spans the metrics, without the empty space after them.
+  readonly property real openPanelIndicatorX: metrics.x
+  readonly property real openPanelIndicatorWidth: metrics.implicitWidth - trailingSpace.width - metrics.spacing
+
   implicitWidth: metrics.implicitWidth
   implicitHeight: bar ? bar.barSize : 26
 
@@ -145,6 +149,7 @@ BarWidget {
     }
 
     Item {
+      id: trailingSpace
       width: 16
       height: 1
     }
