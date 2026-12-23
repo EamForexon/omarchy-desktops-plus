@@ -77,8 +77,8 @@ Omarchy's bar with two additions in `~/.config/omarchy/shell.json`:
   the main `layout`). Leave it out to get the full bar on every monitor.
 - `primaryMonitor`: the output that gets the full bar (`hyprctl monitors` lists names). Leave it
   out to use the top-left monitor.
-- `locked`: `true` stops widgets from being dragged around and the bar from being dragged to
-  another edge. The `desktops-plus.bar-lock` padlock toggles it.
+- `locked`: widgets can't be dragged around, nor the bar to another edge, unless this is `false`.
+  **Locked by default**; the `desktops-plus.bar-lock` padlock toggles it.
 
 The side groups of the center section are also centered between the bar edge and the anchor
 widget, instead of hugging it.
@@ -94,6 +94,29 @@ widget, instead of hugging it.
 | `desktops-plus.tray` | Tray icons always shown instead of hidden behind a hover drawer |
 | `desktops-plus.keyboard-layout`, `.system-update` | Text at body size, like the rest of the bar |
 | `desktops-plus.bar-lock` | New: padlock next to the indicators that locks the bar layout |
+| `desktops-plus.claude-usage` | New, opt-in: Claude Code session and weekly limits on the bar; click for the details |
+
+The mark under an open panel spans what its widget draws. A widget with uneven padding can say where
+it goes with `openPanelIndicatorX` and `openPanelIndicatorWidth` (`Y` and `Height` on a vertical bar).
+
+#### Claude usage
+
+Not in the preset layout: add it to `bar.layout` in `shell.json`. It shows the record Omarchy's own
+`omarchy-agent-usage-update` keeps, so you need Claude Code signed in on this machine.
+
+```json
+{ "id": "desktops-plus.claude-usage", "refreshMinutes": 5, "language": "en" }
+```
+
+- `refreshMinutes`: how often the limits are refreshed (5 by default, 2 at least). Middle-click refreshes now.
+- `language`: `en` or `es`; your locale's by default.
+- `waitingFile` (optional): a JSON list of the sessions waiting for you, which your own Claude Code hooks
+  write: `[{"project": "my-app", "reason": "Asks for permission", "since": 1766460000, "window": "0x55d0..."}]`
+  (`since` in Unix seconds, `window` the Hyprland address a click focuses). The mascot gets a blinking
+  badge with how many there are. Default: `$XDG_RUNTIME_DIR/claude-waiting.json`.
+- `waitingPrune` (optional): a shell command run every minute while something waits, to forget dead sessions.
+
+Unofficial; not affiliated with Anthropic.
 
 ## Install
 

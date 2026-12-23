@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "desktops-plus.claude-usage",
+  "name": "Desktops+ Claude usage",
+  "version": "1.0.0",
+  "author": "EamForexon",
+  "description": "Claude Code session and weekly limits, with a /usage-like popup",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Claude usage",
+    "description": "Claude Code session | weekly usage; click for the details",
+    "category": "Info",
+    "allowMultiple": false
+  }
+}
